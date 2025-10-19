@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Közös Galéria – bejegyzés mindenkinek</title>
+<style>
+  body{font-family:Arial,sans-serif;background:#f7f9fc;margin:0;padding:0;}
+  .container{max-width:1100px;margin:30px auto;background:#fff;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,0.08);padding:20px;}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+  .tab{padding:8px 14px;border-radius:8px;background:#e2e8f0;cursor:pointer;}
+  .tab.active{background:#2563eb;color:#fff;}
+  .pane{display:none;}
+  .pane.active{display:block;}
+  .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;}
+  .slot{border:2px dashed #cbd5e1;border-radius:8px;padding:8px;min-height:150px;display:flex;flex-direction:column;align-items:center;background:#fafafa;}
+  .slot img{max-width:100%;max-height:130px;border-radius:6px;}
+  .meta{width:100%;margin-top:8px;}
+  .comment-list{max-height:120px;overflow:auto;border-top:1px solid #e2e8f0;padding-top:5px;}
+  .comment{font-size:13px;margin-bottom:4px;border-bottom:1px solid #f1f5f9;padding-bottom:4px;}
+  .controls{margin-top:8px;display:flex;flex-direction:column;gap:5px;}
+  textarea{width:100%;padding:6px;border-radius:6px;border:1px solid #cbd5e1;}
+  button{padding:6px 10px;border:none;border-radius:6px;background:#2563eb;color:#fff;cursor:pointer;}
+  button:hover{background:#1e4ed8;}
+  .welcome{text-align:center;margin-bottom:20px;}
+  .desc{margin-top:5px;font-style:italic;color:#475569;font-size:14px;}
+  .hidden{display:none;}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="tabs" id="tabs">
+    <div class="tab active" data-tab="home">Kezdőlap</div>
+    <div class="tab" data-tab="1">1</div>
+    <div class="tab" data-tab="2">2</div>
+    <div class="tab" data-tab="3">3</div>
+    <div class="tab" data-tab="4">4</div>
+    <div class="tab" data-tab="5">5</div>
+    <div class="tab" data-tab="6">6</div>
+  </div>
+
+  <div id="content">
+    <div class="pane active" data-tab="home">
+      <div class="welcome">
+        <h2>Üdvözlünk a Közös Galériában!</h2>
+        <p>A képek feltöltéséhez és bejegyzés írásához add meg a kódot.</p>
+        <div style="max-width:400px;margin:10px auto;display:flex;gap:8px;">
+          <input id="codeInput" type="password" placeholder="Kód" style="flex:1;">
+          <button id="btnUnlock">Belépés</button>
+        </div>
+        <p id="statusMsg" style="color:#64748b;font-size:14px;"></p>
+      </div>
+    </div>
+  </div>
+  <input type="file" id="filePicker" accept="image/*" style="display:none;" />
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+  import { getDatabase, ref, set, push, onValue } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-database.js";
+
+  // 🔧 Saját Firebase konfiguráció 🔧
+  const firebaseConfig = {
+    apiKey: "AIzaSyBOmKLh8U-GaAu8rYLU6lciKKcSaG5mLCE",
+    authDomain: "kartyaverzum-c3e8f.firebaseapp.com",
+    projectId: "kartyaverzum-c3e8f",
+    storageBucket: "kartyaverzum-c3e8f.firebasestorage.app",
+    messagingSenderId: "271850848905",
+    appId: "1:271850848905:web:8e050a533ee575d2c13c58"
+  };
+
+  // ✅ Fontos: Firebase inicializálás
+  const app = initializeApp(firebaseConfig);
+  const db = getDatabase(app);
+
+  const SECRET = "tambor";
+  let accessGranted = false;
+  let imagesState = {};
+
+  const tabs = document.getElementById("tabs");
+  const content = document.getElementById("content");
+  const filePicker = document.getElementById("filePicker");
+  const statusMsg = document.getElementById("statusMsg");
+
+  // --- Felület létrehozása ---
+  for (let t = 1; t <= 6; t++) {
+    const pane = document.createElement("div");
+    pane.className = "pane";
+    pane.dataset.tab = t;
+    const grid = document.createElement("div");
+    grid.className = "grid";
+
+    for (let s = 0; s < 10; s++) {
+      const slot = document.createElement("div");
+      slot.className = "slot";
+      slot.dataset.tab = t;
+      slot.dataset.slot = s;
+      slot.innerHTML = `
+        <div id="imgWrap-${t}-${s}">
+          <div style="font-size:13px;color:#64748b;">Kép helye</div>
+        </div>
+        <div class="meta">
+          <div id="descDisplay-${t}-${s}" class="desc hidden"></div>
+          <div class="comment-list" id="comments-${t}-${s}"></div>
+          <div class="controls">
+            <textarea id="comment-${t}-${s}" rows="2" placeholder="Írj megjegyzést..." disabled></textarea>
+            <button id="btnComment-${t}-${s}" disabled>Küldés</button>
+            <textarea id="desc-${t}-${s}" rows="2" placeholder="Bejegyzés a képhez (látható lesz mindenkinek)" class="hidden"></textarea>
+            <button id="btnDesc-${t}-${s}" class="hidden">Mentés</button>
+          </div>
+        </div>
+      `;
+      grid.appendChild(slot);
+
+      const imgWrap = slot.querySelector(`#imgWrap-${t}-${s}`);
+      imgWrap.addEventListener("click", () => {
+        if (!accessGranted) { alert("Előbb add meg a kódot!"); return; }
+        filePicker.onchange = async e => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const b64 = await readFile(file);
+          set(ref(db, `images/${t}/${s}`), b64);
+          filePicker.value = "";
+        };
+        filePicker.click();
+      });
+
+      const btnComment = slot.querySelector(`#btnComment-${t}-${s}`);
+      btnComment.addEventListener("click", () => {
+        if (!imagesState[`${t}-${s}`]) { alert("Ehhez a képhez még nincs kép."); return; }
+        const text = slot.querySelector(`#comment-${t}-${s}`).value.trim();
+        if (!text) return;
+        push(ref(db, `comments/${t}/${s}`), { text, ts: Date.now() });
+        slot.querySelector(`#comment-${t}-${s}`).value = "";
+      });
+
+      const btnDesc = slot.querySelector(`#btnDesc-${t}-${s}`);
+      btnDesc.addEventListener("click", () => {
+        const desc = slot.querySelector(`#desc-${t}-${s}`).value.trim();
+        set(ref(db, `descs/${t}/${s}`), desc);
+      });
+
+      // 🔄 Valós idejű frissítés
+      onValue(ref(db, `images/${t}/${s}`), snap => {
+        const val = snap.val();
+        const wrap = document.getElementById(`imgWrap-${t}-${s}`);
+        const cmt = document.getElementById(`comment-${t}-${s}`);
+        const btnC = document.getElementById(`btnComment-${t}-${s}`);
+        if (val) {
+          wrap.innerHTML = `<img src="${val}" />`;
+          imagesState[`${t}-${s}`] = true;
+          cmt.disabled = false;
+          btnC.disabled = false;
+          if (accessGranted) {
+            document.getElementById(`desc-${t}-${s}`).classList.remove("hidden");
+            document.getElementById(`btnDesc-${t}-${s}`).classList.remove("hidden");
+          }
+        } else {
+          wrap.innerHTML = `<div style="font-size:13px;color:#64748b;">Kép helye</div>`;
+          imagesState[`${t}-${s}`] = false;
+          cmt.disabled = true;
+          btnC.disabled = true;
+          document.getElementById(`desc-${t}-${s}`).classList.add("hidden");
+          document.getElementById(`btnDesc-${t}-${s}`).classList.add("hidden");
+          document.getElementById(`descDisplay-${t}-${s}`).classList.add("hidden");
+        }
+      });
+
+      onValue(ref(db, `comments/${t}/${s}`), snap => {
+        const val = snap.val() || {};
+        const list = document.getElementById(`comments-${t}-${s}`);
+        list.innerHTML = "";
+        Object.values(val).forEach(c => {
+          const div = document.createElement("div");
+          div.className = "comment";
+          div.textContent = `${new Date(c.ts).toLocaleString()} — ${c.text}`;
+          list.appendChild(div);
+        });
+      });
+
+      onValue(ref(db, `descs/${t}/${s}`), snap => {
+        const val = snap.val();
+        const disp = document.getElementById(`descDisplay-${t}-${s}`);
+        if (val) {
+          disp.textContent = "📝 " + val;
+          disp.classList.remove("hidden");
+        } else {
+          disp.classList.add("hidden");
+        }
+      });
+    }
+    pane.appendChild(grid);
+    content.appendChild(pane);
+  }
+
+  tabs.addEventListener("click", e => {
+    const t = e.target.closest(".tab");
+    if (!t) return;
+    document.querySelectorAll(".tab").forEach(el => el.classList.remove("active"));
+    document.querySelectorAll(".pane").forEach(p => p.classList.remove("active"));
+    t.classList.add("active");
+    document.querySelector(`.pane[data-tab="${t.dataset.tab}"]`)?.classList.add("active");
+  });
+
+  document.getElementById("btnUnlock").addEventListener("click", () => {
+    const code = document.getElementById("codeInput").value.trim();
+    if (code === SECRET) {
+      accessGranted = true;
+      statusMsg.textContent = "Bejelentkezve: tambor";
+      statusMsg.style.color = "green";
+      document.querySelectorAll("[id^=desc-], [id^=btnDesc-]").forEach(d => d.classList.remove("hidden"));
+    } else {
+      accessGranted = false;
+      statusMsg.textContent = "Hibás kód.";
+      statusMsg.style.color = "red";
+      document.querySelectorAll("[id^=desc-], [id^=btnDesc-]").forEach(d => d.classList.add("hidden"));
+    }
+  });
+
+  function readFile(file) {
+    return new Promise((res, rej) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.onerror = rej;
+      fr.readAsDataURL(file);
+    });
+  }
+</script>
+</body>
+</html>
